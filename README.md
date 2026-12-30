@@ -32,6 +32,8 @@ A general-purpose language model can explain common concepts. It needs additiona
 
 ## System architecture
 
+The Streamlit chat uses a document sidebar, a focused conversation pane, and a persistent composer. The interface theme and responsive rules live in [.streamlit/config.toml](.streamlit/config.toml) and [workspace.css](streamlit_app/workspace.css). Design references include [Hallmark](https://github.com/nutlope/hallmark), [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill), and [Unslop](https://github.com/heydamir/unslop).
+
 ```mermaid
 flowchart LR
     User["User"] --> UI["Streamlit chat and upload<br/>127.0.0.1:8501"]

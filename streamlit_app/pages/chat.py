@@ -1,102 +1,111 @@
-"""
-Chat page for the Streamlit application.
-"""
+"""Conversation and document controls for Adaptive RAG."""
+
+from pathlib import Path
 
 import streamlit as st
 
-from streamlit_app.utils.api_client import LOCAL_MODE, query_backend, document_upload_rag
-
-# Configure page settings
-st.set_page_config(
-    page_title="LangGraph Chat",
-    layout="wide",
-    initial_sidebar_state="expanded",
-    menu_items={
-        "Get help": None,
-        "Report a Bug": None,
-        "About": None
-    }
+from streamlit_app.utils.api_client import (
+    LOCAL_MODE,
+    ChatRequestError,
+    document_upload_rag,
+    query_backend,
 )
+
+st.set_page_config(page_title="Adaptive RAG", page_icon=":material/description:", layout="wide")
+st.html(Path(__file__).resolve().parents[1] / "workspace.css")
 
 session_key = "session_id" if LOCAL_MODE else "jwt_token"
 if session_key not in st.session_state:
     st.switch_page("home.py")
 
-# Initialize logout confirmation state
-if "show_logout_confirm" not in st.session_state:
-    st.session_state.show_logout_confirm = False
-
-# Header with logout button
-col1, col2 = st.columns([10, 2])
-with col2:
-    st.write("")  # Spacer
-    if st.button("🔒 Logout", use_container_width=True):
-        st.session_state.show_logout_confirm = True
-
-# Logout confirmation dialog
-if st.session_state.show_logout_confirm:
-    st.warning("Are you sure you want to logout?")
-    col_confirm, col_cancel = st.columns(2)
-    with col_confirm:
-        if st.button("✅ Yes, logout"):
-            # Clear session state
-            for key in list(st.session_state.keys()):
-                del st.session_state[key]
-            # Redirect to home page
-            st.switch_page("home.py")
-    with col_cancel:
-        if st.button("❌ Cancel"):
-            st.session_state.show_logout_confirm = False
-
-st.title("💬 LangGraph Chat")
-
-# Document upload section
+history = st.session_state.setdefault("chat_history", [])
+action = "New conversation" if LOCAL_MODE else "Sign out"
 with st.sidebar:
-    st.header("📂 Upload Documents")
+    st.html("""
+        <div class="brand"><span class="brand-mark" aria-hidden="true">AR</span> Adaptive RAG</div>
+    """)
+    if st.button(action, icon=":material/add:" if LOCAL_MODE else ":material/logout:", width="stretch"):
+        st.session_state["confirm_reset"] = True
+    if st.session_state.get("confirm_reset"):
+        st.caption("Start a fresh chat?" if LOCAL_MODE else "Sign out of this session?")
+        if st.button("Confirm", type="primary", width="stretch"):
+            st.session_state.clear()
+            st.switch_page("home.py")
+        if st.button("Cancel", width="stretch"):
+            st.session_state["confirm_reset"] = False
+            st.rerun()
 
-    uploaded_file = st.file_uploader("Upload a PDF or TXT file", type=["pdf", "txt"])
-
-    file_description = None
-    if uploaded_file:
-        file_description = st.text_input(
-            "📄 Describe your document (required)",
+    st.divider()
+    st.header("Document")
+    st.caption("Upload one PDF or TXT file. A new upload replaces the searchable document.")
+    with st.form("document_upload"):
+        file = st.file_uploader("Choose a PDF or TXT file", type=("pdf", "txt"))
+        description = st.text_input(
+            "Document description",
+            placeholder="Employee travel and expense policy",
             max_chars=300,
-            placeholder="E.g. LangGraph tutorial with workflows and code examples"
         )
-
-        if "uploaded_files" not in st.session_state:
-            st.session_state.uploaded_files = {}
-
-        file_key = f"{uploaded_file.name}_{file_description}"
-
-        if file_description:
-            if file_key not in st.session_state.uploaded_files:
-                # Upload file if not already uploaded
-                success = document_upload_rag(uploaded_file, file_description)
-                if success:
-                    st.success(f"Uploaded: {uploaded_file.name}")
-                    st.session_state.uploaded_files[file_key] = True
-                else:
-                    st.error(f"Document Upload Failed: {uploaded_file.name}")
-            else:
-                st.info(f"Uploaded: {uploaded_file.name}")
+        upload = st.form_submit_button(
+            "Index document", type="primary", icon=":material/upload:", width="stretch"
+        )
+    if upload:
+        if file is None or not description.strip():
+            st.warning("Choose a file and add a short description.")
         else:
-            st.warning("Please describe your document before uploading.")
+            with st.spinner("Indexing document…"):
+                if document_upload_rag(file, description.strip()):
+                    st.session_state["last_upload"] = file.name
+                    st.success("Document indexed.")
+                else:
+                    st.error("Indexing failed. Check the file and try again.")
+    if last_upload := st.session_state.get("last_upload"):
+        st.caption(f"Last upload in this session: {last_upload}")
 
-# Initialize chat history
-if "chat_history" not in st.session_state:
-    st.session_state.chat_history = []
+st.html("""
+    <div class="masthead">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">AR</span> Adaptive RAG</div>
+        <nav class="masthead-links" aria-label="Project tools">
+            <a href="http://127.0.0.1:8000/docs" target="_blank" rel="noopener">API docs</a>
+            <a href="http://127.0.0.1:8502/" target="_blank" rel="noopener">rag-probe</a>
+        </nav>
+    </div>
+    <header class="page-intro">
+        <h1>Conversation</h1>
+        <p>Ask about an uploaded document, explore a topic, or look up current information.</p>
+    </header>
+""")
 
-# User input
-user_input = st.chat_input("Ask a question...")
+starter_question = None
+if not history:
+    with st.container(key="chat_starters"):
+        st.caption("Try a question")
+        starters = (
+            ("Explain retrieval-augmented generation", "What is retrieval-augmented generation? Give a practical example.", "school"),
+            ("Look up the latest Python release", "What is the latest stable Python release listed on python.org?", "public"),
+        )
+        for index, (label, question, icon) in enumerate(starters):
+            if st.button(label, key=f"starter_{index}", icon=f":material/{icon}:", width="stretch"):
+                starter_question = question
 
-# Process user input and get response
-if user_input:
-    st.session_state.chat_history.append(("user", user_input))
-    response = query_backend(user_input, st.session_state[session_key])
-    st.session_state.chat_history.append(("assistant", response))
-    st.rerun()  # Rerun script to display updated messages
+for role, message in history:
+    if role == "error":
+        st.error(message)
+    else:
+        avatar = ":material/person:" if role == "user" else ":material/description:"
+        with st.chat_message(role, avatar=avatar):
+            st.markdown(message)
 
-# Display chat history
-for role, text in st.session_state.chat_history:
-    st.chat_message(role).write(text)
+question = st.chat_input("Ask a question…", max_chars=4000) or starter_question
+if question and question.strip():
+    question = question.strip()
+    history.append(("user", question))
+    with st.chat_message("user", avatar=":material/person:"):
+        st.markdown(question)
+    try:
+        with st.chat_message("assistant", avatar=":material/description:"):
+            with st.spinner("Adaptive RAG is answering…"):
+                answer = query_backend(question, st.session_state[session_key])
+            history.append(("assistant", answer))
+    except ChatRequestError as error:
+        history.append(("error", str(error)))
+    st.rerun()

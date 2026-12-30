@@ -18,6 +18,10 @@ RUST_BASE_URL = "http://localhost:8080/api"
 PYTHON_BASE_URL = "http://127.0.0.1:8000"
 
 
+class ChatRequestError(RuntimeError):
+    """A query failure that can be shown in the conversation."""
+
+
 def create_user(username: str, password: str, api_token: str) -> bool:
     """
     Create a new user account.
@@ -131,12 +135,19 @@ def query_backend(query: str, session_id: str) -> str:
             timeout=150,
         )
     except requests.RequestException:
-        return "The Adaptive RAG backend did not respond. Check that FastAPI is running."
+        raise ChatRequestError("The chat API did not respond. Check that Adaptive RAG is running.") from None
 
-    if response.status_code == 200:
-        return response.json()["result"]["content"]
-    else:
-        return f"Error: {response.status_code} - {response.text}"
+    if response.status_code == 429:
+        raise ChatRequestError("The model is receiving too many requests. Wait a moment and try again.")
+    if response.status_code != 200:
+        raise ChatRequestError(f"Adaptive RAG could not answer this question (HTTP {response.status_code}).")
+    try:
+        answer = response.json()["result"]["content"]
+    except (ValueError, KeyError, TypeError):
+        raise ChatRequestError("Adaptive RAG returned an unreadable reply.") from None
+    if not isinstance(answer, str) or not answer.strip():
+        raise ChatRequestError("Adaptive RAG returned an empty reply.")
+    return answer
 
 
 def document_upload_rag(file, description: str) -> bool:
