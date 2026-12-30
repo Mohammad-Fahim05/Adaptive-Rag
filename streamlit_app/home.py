@@ -3,10 +3,18 @@ Home page for Streamlit authentication interface.
 """
 
 import logging
+from uuid import uuid4
 
 import streamlit as st
 
-from utils.api_client import create_user, login_user, get_api_token
+from streamlit_app.utils.api_client import LOCAL_MODE, create_user, login_user, get_api_token
+
+st.set_page_config(page_title="LangGraph Chat")
+
+if LOCAL_MODE:
+    if "session_id" not in st.session_state:
+        st.session_state["session_id"] = str(uuid4())
+    st.switch_page("pages/chat.py")
 
 # Hide sidebar for cleaner look
 hide_sidebar_style = """
@@ -26,8 +34,6 @@ logging.basicConfig(
     filemode="a",
 )
 logger = logging.getLogger(__name__)
-
-st.set_page_config(page_title="LangGraph Chat - Login")
 
 st.title("🔐 Welcome to LangGraph Assistant")
 
@@ -66,7 +72,7 @@ if submit:
             if response and response.get("jwt"):
                 st.session_state["jwt_token"] = response["jwt"]
                 st.session_state["username"] = username
-                st.switch_page("pages/Chat.py")
+                st.switch_page("pages/chat.py")
             else:
                 st.error("Login failed. Downstream API error: Received empty JWT token.")
 

@@ -1,596 +1,267 @@
-# Adaptive RAG - Agentic AI Chatbot
+# Adaptive RAG
 
-[![Python 3.9+](https://img.shields.io/badge/Python-3.9+-blue.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-Latest-green.svg)](https://fastapi.tiangolo.com/)
-[![LangGraph](https://img.shields.io/badge/LangGraph-0.5.4-orange.svg)](https://python.langchain.com/langgraph/)
-[![Qdrant](https://img.shields.io/badge/Qdrant-VectorDB-purple.svg)](https://qdrant.tech/)
+Adaptive RAG is a local chatbot that decides where to get the information it needs to answer a question. It can look up facts in an uploaded document, answer a general question with Gemini, or search the web with Tavily. Streamlit provides the chat interface, FastAPI handles requests, and LangGraph decides which steps to run.
 
-## 📋 Overview
+This README describes the Gemini-enabled local checkout. The examples use Windows PowerShell and a local MongoDB service.
 
-**Adaptive RAG** is an intelligent, end-to-end Retrieval-Augmented Generation (RAG) system powered by agentic AI architecture. It combines dynamic query routing, intelligent document retrieval, and advanced LLM capabilities to provide accurate, context-aware answers to user queries.
+## Contents
 
-The system intelligently adapts its retrieval strategy based on query type, utilizing indexed documents, general knowledge, or real-time web search to generate comprehensive responses. Built with a modular architecture using LangGraph for workflow orchestration and multiple storage backends for scalability.
+- [What problem it solves](#what-problem-it-solves)
+- [System architecture](#system-architecture)
+- [How the LangGraph workflow runs](#how-the-langgraph-workflow-runs)
+- [How document upload works](#how-document-upload-works)
+- [Data and conversation history](#data-and-conversation-history)
+- [Technology stack](#technology-stack)
+- [Project structure](#project-structure)
+- [Run the project](#run-the-project)
+- [API reference](#api-reference)
+- [What was verified](#what-was-verified)
+- [Current operating limits](#current-operating-limits)
 
----
+## What problem it solves
 
-## 🎯 Key Features
+A general-purpose language model can explain common concepts. It needs additional information to answer accurately about a file it has never seen or a fact that changes over time. Adaptive RAG gives the chatbot two ways to obtain that information and chooses among them for each question.
 
-### 🧠 Intelligent Query Routing
-- **Adaptive Classification**: Automatically routes queries to the most appropriate processing pipeline
-- **Three Query Types**:
-  - **Index**: Queries answerable from uploaded documents
-  - **General**: Queries answerable with general knowledge
-  - **Search**: Queries requiring real-time web search
+| Example question | Expected route | What supplies the information |
+| --- | --- | --- |
+| What is a vector? | `general` | Gemini and the conversation history for the session |
+| What is the registration code in my uploaded workshop guide? | `index` | Relevant text from the uploaded guide, found with FAISS |
+| What is the latest stable Python release listed on python.org? | `search` | Current web results from Tavily, summarized by Gemini |
 
-### 📚 Advanced RAG Pipeline
-- **Document Processing**: Intelligent chunking and embedding of documents
-- **Vector Search**: Fast similarity-based retrieval using Qdrant
-- **Relevance Grading**: Automatic evaluation of retrieved documents
-- **Query Rewriting**: Optimizes queries for better retrieval results
+**RAG** stands for **retrieval-augmented generation**. Retrieval finds relevant text. Generation uses that text as context when writing an answer. An **embedding** is a list of numbers representing the meaning of a piece of text, which lets the app compare a question with passages that may use different words. A **chunk** is one of those passages. **Adaptive** refers to selecting an answer route and changing course when document retrieval fails its relevance check.
 
-### 🤖 Agentic AI Architecture
-- **Multi-Agent System**: Specialized agents for different tasks
-- **ReAct Framework**: Reasoning and Acting pattern for intelligent decision-making
-- **Tool Integration**: Seamless integration with retrieval tools and web search
+## System architecture
 
-### 💾 State Management
-- **MongoDB Backend**: Persistent chat history and session management
-- **Session Tracking**: Individual conversation contexts per user
-- **Memory Management**: Full conversation context retention
-
-### 🎨 User Interface
-- **Streamlit Web App**: Interactive chat interface with document upload
-- **File Support**: PDF and TXT document uploads
-- **Real-time Feedback**: Live chat with instant responses
-
-### ⚡ API-First Architecture
-- **FastAPI Backend**: High-performance REST API
-- **Async Operations**: Non-blocking database and API calls
-- **RESTful Endpoints**: Well-defined API contracts
-
----
-
-## 🏗️ Architecture
-
-### System Components
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         User Interface                          │
-│  ┌──────────────��───────────────────────────────────────��───┐  │
-│  │  Streamlit Web Application                               │  │
-│  │  • Chat Interface                                        │  │
-│  │  • Document Upload (PDF, TXT)                            │  │
-│  │  • Session Management                                    │  │
-│  └──────────────────────────────────────────────────────────��  │
-└───────────────────────────────────────────��─────────────────────┘
-                            ↓
-┌────────────────────────────────────────────────��────────────────┐
-│                       FastAPI Backend                           │
-│  ┌──────────────────────────────────────────────────────────┐  │
-│  │  REST API Endpoints                                      │  │
-│  │  • POST /rag/query                                       │  │
-│  │  • POST /rag/documents/upload                            │  │
-│  └──────────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
-                            ↓
-┌─────────────────────────────────────────────────────────────────┐
-│                    LangGraph Orchestration                      │
-│  ┌─────────┐  ┌──────────┐  ┌─────────┐  ┌──────────┐         │
-│  │ Query   │→ │ Classify │→ │ Router  │→ │ Pipeline │         │
-│  │ Analyze │  │ Query    │  │ Output  │  │ Exec     │         │
-│  └─────────┘  └──────────┘  └───��─────┘  └──────────┘         │
-└─────────────────────────────────────────────────────────────────┘
-                            ↓
-        ┌───────��──────────┬────────────────��─┬────────────────┐
-        ↓                  ↓                  ↓                ↓
-   ┌─────────┐       ┌──────────┐      ┌────────────┐   ┌──────────┐
-   │ Retriever│      │ General  │      │ Web Search │   │ Response │
-   │ (Index)  │      │ LLM      │      │ (Tavily)   │   │ Generator│
-   └─────────┘       └──────────┘      └────────────┘   └──────────┘
-        ↓                  ↓                  ↓                ↓
-        └──────────────────┬──────────────────┬────────────────┘
-                           ↓
-            ┌─────────────────────────────────┐
-            │   Response to User               │
-            └─────────────────────────────────┘
+```mermaid
+flowchart LR
+    User["User"] --> UI["Streamlit chat and upload<br/>127.0.0.1:8501"]
+    UI -->|"Query JSON or multipart upload"| API["FastAPI<br/>127.0.0.1:8000"]
+    API -->|"Read and write chat messages"| Mongo[("MongoDB<br/>adaptive_rag.chat_history")]
+    API -->|"Question and session messages"| Graph["LangGraph workflow"]
+    API -->|"PDF or TXT"| Ingest["Document loader and text splitter"]
+    Ingest -->|"Description and text chunks"| Gemini["Gemini chat and embeddings"]
+    Ingest -->|"Index embedded chunks"| FAISS[("FAISS<br/>in backend memory")]
+    Graph -->|"Find candidate passages"| FAISS
+    Graph -->|"Classify, grade, rewrite and answer"| Gemini
+    Graph -->|"Look up current information"| Tavily["Tavily web search"]
+    Graph -->|"Final assistant message"| API
+    API -->|"JSON result or upload status"| UI
 ```
 
-### Graph Nodes
+1. **Presentation.** Streamlit shows the transcript and upload controls. In local mode it creates a unique session ID and opens the chat page. Its API client sends HTTP requests to FastAPI.
+2. **API.** FastAPI validates input, reads and writes history, starts the corresponding operation, and returns JSON. Uvicorn runs the FastAPI process.
+3. **Orchestration.** LangGraph compiles the answer workflow once at application startup. Each query starts a graph run with the messages for its session. The upload endpoint invokes the indexing code directly.
+4. **Language and search services.** Gemini generates responses and embeddings. Tavily returns web results. LangChain provides the prompt templates, model clients, document loaders, and retrieval tool used by the graph.
+5. **Storage.** MongoDB persists conversation messages. FAISS keeps the latest document's searchable chunks in the FastAPI process.
 
-1. **query_analysis**: Analyzes and classifies incoming queries
-2. **retriever**: Retrieves relevant documents from vector store
-3. **grade**: Evaluates relevance of retrieved documents
-4. **rewrite**: Optimizes query for better retrieval results
-5. **generate**: Generates final response from context
-6. **web_search**: Performs real-time web search when needed
-7. **general_llm**: Provides general knowledge answers
+## How the LangGraph workflow runs
 
----
-
-## 📦 Project Structure
-
-```
-AdaptiveRag/
-├── src/                              # Main source code
-│   ��── main.py                       # FastAPI application entry point
-│   ├── api/                          # API routes and endpoints
-│   │   └── routes.py                 # RAG query and document upload endpoints
-│   ├── config/                       # Configuration management
-│   │   ├── settings.py               # Application settings
-│   │   └── prompts.yaml              # LLM prompts and system messages
-│   ├── core/                         # Core utilities
-│   │   ├── config.py                 # Core configuration
-│   │   └── logger.py                 # Logging setup
-│   ├── db/                           # Database layer
-│   │   └── mongo_client.py           # MongoDB client initialization
-│   ├── llms/                         # Language model integrations
-│   │   └── openai.py                 # OpenAI ChatGPT-4o initialization
-│   ├── memory/                       # Chat memory management
-│   │   ├── chat_history_mongo.py     # MongoDB-backed chat history
-│   │   └── chathistory_in_memory.py  # In-memory chat history (fallback)
-│   ├── models/                       # Data models and schemas
-│   │   ├── state.py                  # Graph state definition
-│   │   ├── query_request.py          # Query request schema
-│   │   ├── grade.py                  # Relevance grade model
-│   │   ├── route_identifier.py       # Route classification model
-│   │   └── verification_result.py    # Answer verification model
-│   ├── rag/                          # RAG pipeline implementation
-│   │   ├── graph_builder.py          # LangGraph workflow construction
-│   │   ├── nodes.py                  # Graph node implementations
-│   │   ├── retriever_setup.py        # Vector store and retriever setup
-│   │   ├── document_upload.py        # Document processing and upload
-│   │   └── reAct_agent.py            # ReAct agent setup
-│   └── tools/                        # Utility tools and functions
-│       ├── common_tools.py           # Shared utility functions
-│       └── graph_tools.py            # Graph routing and decision tools
-│
-├── streamlit_app/                    # Streamlit web application
-│   ├── home.py                       # Authentication and login page
-│   ├── pages/                        # Multi-page application
-│   │   └── chat.py                   # Chat interface and document upload
-│   └── utils/                        # Streamlit utilities
-│       └── api_client.py             # Backend API client
-│
-├── README.md                         # This file
-├── requirements.txt                  # Python dependencies
-├── CODE_STYLE_GUIDE.md               # Code formatting standards
-├── QUICK_REFERENCE.md                # Quick reference guide
-├── README_FORMATTING.md              # Formatting documentation
-├── VERIFICATION_CHECKLIST.md         # QA verification checklist
-├── FORMATTING_SUMMARY.md             # Summary of code formatting
-└── DOCUMENTATION_INDEX.md            # Documentation navigation index
+```mermaid
+flowchart TD
+    Start(["Start"]) --> Classify["query_analysis"]
+    Classify -->|"general"| General["general_llm"]
+    Classify -->|"index"| Retrieve["retriever"]
+    Classify -->|"search"| Web["web_search"]
+    General --> Done(["Return answer"])
+    Retrieve --> Grade{"grade"}
+    Grade -->|"Relevant"| Generate["generate"]
+    Grade -->|"First miss"| Rewrite["rewrite"]
+    Rewrite --> Retrieve
+    Grade -->|"Miss after rewrite"| Web
+    Web --> Generate
+    Generate --> Done
 ```
 
----
+### From question to reply
 
-## 🔌 API Endpoints
+1. The chat page sends `query` and `session_id` to `POST /rag/query`.
+2. FastAPI writes the human message to MongoDB, then reads the messages for the same session in timestamp order.
+3. `query_analysis` takes the latest question. When an index exists, it retrieves candidate passages and includes them in the classifier prompt. Gemini returns the route in the structured `RouteIdentifier` format.
+4. The route determines how the graph answers.
 
-### Base URL
-```
-http://localhost:8000
-```
+   | Route | What happens |
+   | --- | --- |
+   | `general` | `general_llm` sends the conversation messages to Gemini for a direct answer. |
+   | `index` | `retriever` builds a ReAct agent with a tool bound to the active document index. The agent calls the tool, and LangGraph passes the text returned by the tool to `grade`. Gemini scores the text for relevance to the question. |
+   | `search` | `web_search` sends the current query to Tavily and passes the returned text to `generate`. |
 
-### 1. Query Endpoint
-**Process a RAG query and get intelligent response**
+5. A positive document grade goes to `generate`. On the first miss, Gemini rewrites the retrieval query and the graph tries the document index again. On a second miss, the graph sends the rewritten query to Tavily.
+6. The document and web routes share `generate`. It receives the original user question and the latest retrieved text. The prompt asks Gemini to answer from that text or say that the available context is insufficient.
+7. FastAPI writes the final assistant message to MongoDB and returns it. Streamlit displays `result.content`.
 
-```http
-POST /rag/query
-Content-Type: application/json
+**ReAct** refers to a model deciding when to use a tool and continuing after it receives the tool's result. Here the ReAct agent is used inside the document retrieval node. LangGraph owns the overall route, the relevance check, the rewrite, and the transition to web search.
 
-{
-  "query": "What is the main topic of the document?",
-  "session_id": "user_session_123"
-}
-```
+### What the graph carries between nodes
 
-**Response:**
-```json
-{
-  "result": {
-    "type": "ai",
-    "content": "Based on the document, the main topic is..."
-  }
-}
-```
+| State field | Purpose |
+| --- | --- |
+| `messages` | The conversation supplied at the start of a run, followed by new graph messages. LangGraph's `add_messages` handles message updates. |
+| `route` | The classifier output used to select the next node. |
+| `latest_query` | The question used for retrieval and web search. The rewrite step can replace it. |
+| `binary_score` | The normalized `yes` or `no` relevance judgment for the last set of document results. |
+| `rewrite_attempted` | Records whether the graph has already used its one document rewrite. |
 
-**Parameters:**
-- `query` (string, required): User's question or query
-- `session_id` (string, required): Unique session identifier for conversation tracking
+Prompts live in [`src/config/prompts.yaml`](src/config/prompts.yaml). Pydantic models define the shapes of the route and grade outputs. The [graph builder](src/rag/graph_builder.py) registers the nodes and edges, and [routing functions](src/tools/graph_tools.py) decide which edge to follow.
 
-**Status Codes:**
-- `200`: Success
-- `400`: Invalid request format
-- `500`: Server error
+## How document upload works
 
----
+1. Select a TXT or PDF file in Streamlit and enter a short description. Streamlit posts the file to `/rag/documents/upload` and puts the description in the `X-Description` header.
+2. FastAPI checks the extension and description. It writes a temporary copy for the file loader and removes that copy after reading it.
+3. `TextLoader` reads UTF-8 text. `PyPDFLoader` uses `pypdf` to extract text from PDF pages. A file with no extractable text receives an error. For a scanned PDF, use an OCR-processed copy with a text layer.
+4. `RecursiveCharacterTextSplitter` divides the extracted text into chunks with a target size of 1,000 characters and 150 characters of overlap. The overlap helps retain phrases or sentences that cross a chunk boundary.
+5. Gemini rewrites the short description into a description for the retrieval tool. Gemini Embedding 001 converts the chunks to vectors, which FAISS indexes alongside the chunk text.
+6. The newly built index becomes active when indexing succeeds. The retrieval tool embeds a question, finds similar chunks in that index, and returns their text to the graph.
 
-### 2. Document Upload Endpoint
-**Upload documents for RAG indexing**
+For example, after uploading a guide that says “The Blue Cedar workshop registration code is MARIGOLD-552,” you can ask for the registration code without typing the rest of the guide into the chat. The document path retrieves the passage containing the code and uses it to answer.
 
-```http
-POST /rag/documents/upload
-X-Description: Brief description of the document
+## Data and conversation history
 
-Form Data:
-- file: <PDF or TXT file>
-```
+| Where data lives | What it holds | Lifetime |
+| --- | --- | --- |
+| MongoDB at `mongodb://localhost:27017` | `adaptive_rag.chat_history` stores messages with `session_id`, `type`, `content`, `additional_kwargs`, and `timestamp`. | Persists on disk. The API retrieves up to 1,000 messages for a supplied session ID. |
+| FastAPI process memory | One FAISS index containing the latest successful upload's vectors, chunks, and the description used to build its retrieval tool. | A successful upload replaces the existing index. Restarting FastAPI clears it. |
+| Streamlit session state | The local session ID, visible chat transcript, and upload tracking for the current browser session. | Session-scoped. A new local session receives a new ID, while existing MongoDB messages stay under their original ID. |
+| LangGraph run state | Messages and decisions used during one query. | The current graph invocation. FastAPI stores the final assistant message in MongoDB. |
 
-**Response:**
-```json
-{
-  "status": true
-}
-```
+The session ID groups messages. The general route uses the loaded conversation turns. Classification, document retrieval, and web search work from the current question, or its rewritten form, so these routes work best when the question names the topic or document fact explicitly.
 
-**Headers:**
-- `X-Description` (string, required): Document description for context
+## Technology stack
 
-**Parameters:**
-- `file` (file, required): PDF or TXT file to upload (max size: depends on system)
+| Technology | Role in the project |
+| --- | --- |
+| Python 3.12 | Verified runtime for the local Windows setup |
+| Streamlit | Chat interface, upload form, and browser session state |
+| FastAPI, Uvicorn, Pydantic | HTTP endpoints, server process, and typed request or model data |
+| LangGraph | Graph state, node execution, conditional routing, and the bounded retry |
+| LangChain | Prompt templates, ReAct agent, document loaders, retrieval tool, and model adapters |
+| Gemini 3.5 Flash-Lite | Chat, routing, relevance grading, query rewriting, description rewriting, and answer generation |
+| Gemini Embedding 001 | Converts uploaded chunks and retrieval queries into vectors for FAISS |
+| FAISS CPU | In-memory vector similarity search over the current document |
+| Tavily | Web search for questions needing outside information |
+| MongoDB, Motor, PyMongo | Persistent chat history, with Motor providing the async client used by the app |
+| `pypdf`, LangChain text splitters | PDF text extraction and chunking |
+| `python-dotenv`, PyYAML | Loads local configuration and prompt templates |
 
-**Supported Formats:**
-- PDF (.pdf)
-- Plain Text (.txt)
+The module named `openai.py` uses LangChain's `ChatOpenAI` adapter. With `GEMINI_API_KEY` set, that adapter sends requests to Google's OpenAI-compatible Gemini endpoint. The embedding adapter uses the same endpoint. Both operations are served by Gemini in this setup. An empty `GEMINI_API_KEY` selects the earlier OpenAI configuration.
 
-**Status Codes:**
-- `200`: Successfully uploaded and indexed
-- `400`: Invalid file type or missing description
-- `500`: Processing error
+## Project structure
 
----
+| Path | What to look for |
+| --- | --- |
+| [`streamlit_app/home.py`](streamlit_app/home.py) | Local session startup and the legacy login page |
+| [`streamlit_app/pages/chat.py`](streamlit_app/pages/chat.py) | File uploader, chat input, and message display |
+| [`streamlit_app/utils/api_client.py`](streamlit_app/utils/api_client.py) | Streamlit calls to FastAPI and the legacy authentication client |
+| [`src/main.py`](src/main.py), [`src/api/routes.py`](src/api/routes.py) | FastAPI setup, query endpoint, and document upload endpoint |
+| [`src/rag/graph_builder.py`](src/rag/graph_builder.py), [`src/tools/graph_tools.py`](src/tools/graph_tools.py) | Node functions, graph connections, and routing rules |
+| [`src/rag/document_upload.py`](src/rag/document_upload.py), [`src/tools/common_tools.py`](src/tools/common_tools.py) | File validation, parsing, chunking, and the description prompt |
+| [`src/rag/retriever_setup.py`](src/rag/retriever_setup.py), [`src/rag/reAct_agent.py`](src/rag/reAct_agent.py) | Embedding setup, active FAISS index, and tool-using retrieval agent |
+| [`src/db/mongo_client.py`](src/db/mongo_client.py), [`src/memory/chat_history_mongo.py`](src/memory/chat_history_mongo.py) | MongoDB connection and conversion between database records and LangChain messages |
+| [`src/models/`](src/models/) | API request schema, graph state, and structured model outputs |
+| [`src/core/config.py`](src/core/config.py), [`src/config/settings.py`](src/config/settings.py), [`src/config/prompts.yaml`](src/config/prompts.yaml) | Environment configuration, prompt loading, and prompt text |
+| [`src/llms/openai.py`](src/llms/openai.py), [`requirements.txt`](requirements.txt) | Chat model selection and Python dependencies |
 
-## 📖 Usage Guide
+To follow a question in the code, start with `pages/chat.py`, then read `api/routes.py` and `rag/graph_builder.py`. To follow an upload, start with `document_upload.py` and continue into `retriever_setup.py`.
 
-### 1. Prerequisites
+## Run the project
 
-```bash
-# System Requirements
-- Python 3.9 or higher
-- MongoDB (local or cloud)
-- Qdrant vector database
-- OpenAI API key
-- Tavily API key (for web search)
-```
+The configured PC already has the virtual environment at `%LOCALAPPDATA%\Adaptive-Rag\runtime\venv` and a running MongoDB service. Use [the chat](http://127.0.0.1:8501/) and [FastAPI Swagger](http://127.0.0.1:8000/docs) when the servers are running.
 
-### 2. Installation
+### 1. Prepare the environment
 
-```bash
-# Clone the repository
-git clone https://github.com/dhruvsinghal09/Adaptive-Rag.git
-cd AdaptiveRag
+For a fresh environment, open PowerShell in this checkout and install the dependencies with Python 3.12 and `uv`.
 
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
+```powershell
+uv venv --python 3.12 venv
+uv pip install --python .\venv\Scripts\python.exe -r requirements.txt
 ```
 
-### 3. Environment Configuration
+Start a local MongoDB service on port `27017`. The connection URL and database name are set in [`src/db/mongo_client.py`](src/db/mongo_client.py). The app creates chat records when you start using it. If MongoDB Shell is installed, check the connection with this command.
 
-Create a `.env` file in the project root:
-
-```env
-# OpenAI Configuration
-OPENAI_API_KEY=your_openai_api_key_here
-
-# Tavily Search Configuration
-TAVILY_API_KEY=your_tavily_api_key_here
-
-# Qdrant Configuration
-QDRANT_URL=http://localhost:6333
-QDRANT_API_KEY=your_qdrant_api_key
-QDRANT_CODE_COLLECTION=code_documents
-QDRANT_DOCS_COLLECTION=documents
-
-# MongoDB Configuration
-MONGODB_URL=mongodb://localhost:27017
-MONGODB_DB_NAME=adaptive_rag
+```powershell
+mongosh "mongodb://localhost:27017" --quiet --eval "db.adminCommand({ping:1})"
 ```
 
-### 4. Running the Application
+### 2. Set the local configuration
 
-**Start FastAPI Backend:**
-```bash
-# Terminal 1: Run FastAPI server
-python -m uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
+Place a `.env` file in the directory containing this README. The values below are placeholders. Git ignores `.env`.
+
+```dotenv
+GEMINI_API_KEY=your_gemini_api_key
+TAVILY_API_KEY=your_tavily_api_key
+ADAPTIVE_RAG_LOCAL_MODE=1
 ```
 
-**Start Streamlit Frontend:**
-```bash
-# Terminal 2: Run Streamlit app
-streamlit run streamlit_app/home.py
+`GEMINI_API_KEY` enables both model operations. `TAVILY_API_KEY` enables web search, including the fallback after document retrieval. Use your own provider accounts. [Google AI Studio keys](https://aistudio.google.com/api-keys) · [Tavily dashboard](https://app.tavily.com/)
+
+`ADAPTIVE_RAG_LOCAL_MODE=1` tells Streamlit to create a local session ID. The older login flow expects a separate Rust service at `localhost:8080/api`. Running that mode requires the Rust service implementation and setup from the original project.
+
+### 3. Start both servers
+
+Run FastAPI and Streamlit in two PowerShell windows from the project root. These examples use the already-configured environment on this PC. If you created `venv` in the project root, use `.\venv\Scripts\python.exe` in place of the executable path below.
+
+**Terminal 1**
+
+```powershell
+& "$env:LOCALAPPDATA\Adaptive-Rag\runtime\venv\Scripts\python.exe" -m uvicorn src.main:app --host 127.0.0.1 --port 8000
 ```
 
-**Access the Application:**
-- Web Interface: http://localhost:8501
-- API Documentation: http://localhost:8000/docs
-- ReDoc Documentation: http://localhost:8000/redoc
+**Terminal 2**
 
-### 5. Example Usage
-
-**Using the Web Interface:**
-1. Navigate to http://localhost:8501
-2. Create account or login
-3. Upload documents in the sidebar
-4. Start chatting in the main chat area
-
-**Using cURL:**
-```bash
-# Upload a document
-curl -X POST http://localhost:8000/rag/documents/upload \
-  -H "X-Description: Sample document about Python" \
-  -F "file=@document.pdf"
-
-# Query the RAG system
-curl -X POST http://localhost:8000/rag/query \
-  -H "Content-Type: application/json" \
-  -d '{
-    "query": "Tell me about Python",
-    "session_id": "user_123"
-  }'
+```powershell
+& "$env:LOCALAPPDATA\Adaptive-Rag\runtime\venv\Scripts\python.exe" -m streamlit run streamlit_app/home.py --server.address 127.0.0.1 --server.port 8501
 ```
 
-**Using Python:**
-```python
-import requests
+Open [the chat page](http://127.0.0.1:8501/) and try the three example questions above. For the document example, upload a file containing a fact you can check by hand, then ask for that fact.
 
-# Query endpoint
-response = requests.post(
-    "http://localhost:8000/rag/query",
-    json={
-        "query": "What is Python?",
-        "session_id": "user_123"
-    }
-)
-print(response.json())
+## API reference
+
+The base URL is [http://127.0.0.1:8000](http://127.0.0.1:8000). Use the interactive [Swagger page](http://127.0.0.1:8000/docs) to try a request directly.
+
+| Endpoint | Input | Successful response |
+| --- | --- | --- |
+| `GET /` | No request body | `{"message":"Adaptive RAG API is running"}` |
+| `POST /rag/query` | JSON with string fields `query` and `session_id` | An object containing `result`, the final assistant message. Its answer is in `result.content`. |
+| `POST /rag/documents/upload` | Multipart form field `file` and HTTP header `X-Description` | `{"status":true}` |
+
+Example query request
+
+```powershell
+$body = @{query = "What is 9 times 7?"; session_id = "example-session"} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/rag/query -ContentType application/json -Body $body
 ```
 
----
+Example upload request after creating a local `workshop-sample.txt` file
 
-## 🔧 Configuration
-
-### Key Configuration Files
-
-#### `config/settings.py`
-```python
-# Core application settings loaded from environment
-OPENAI_API_KEY           # OpenAI API authentication
-TAVILY_API_KEY          # Web search functionality
-QDRANT_URL              # Vector database endpoint
-QDRANT_API_KEY          # Vector database authentication
-MONGODB_URL             # Chat history database
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/rag/documents/upload -H "X-Description: Blue Cedar workshop registration details" -F "file=@workshop-sample.txt"
 ```
 
-#### `config/prompts.yaml`
-Contains system prompts for:
-- **system_prompt**: ReAct agent system instructions
-- **classify_prompt**: Query classification logic
-- **grading_prompt**: Document relevance evaluation
-- **rewrite_prompt**: Query optimization
-- **generate_prompt**: Response generation
+Reuse `session_id` to continue the same API conversation. FastAPI returns `422` for missing required request fields or an invalid request shape. Upload validation returns `400` for an unsupported file type, blank description, unreadable file, or empty extracted text. Indexing failures return `502`. The root endpoint confirms that the HTTP process is running. To check the provider and database connections together, submit a query.
 
-### Query Routing Logic
+## What was verified
 
-The system routes queries based on classification:
+| Check | Result on this PC |
+| --- | --- |
+| Streamlit to FastAPI to Gemini | The browser chat displayed a live reply using the local session setup. |
+| General route | The live graph ran `query_analysis → general_llm` and returned `63` for `9 × 7`. |
+| Document route | The live graph ran `query_analysis → retriever → grade → generate` and returned the exact sample registration code `MARIGOLD-552`. |
+| Web route | The live graph ran `query_analysis → web_search → generate` and produced an answer from Tavily results. |
+| TXT and PDF uploads | Both file types were uploaded and queried through FastAPI. The TXT returned `MARIGOLD-552` and the PDF returned `CERULEAN-429`. |
+| Upload validation | An empty upload returned HTTP `400`. |
+| MongoDB writes | MongoDB stored both sides of four successful API smoke-test exchanges. |
+| Rewrite routing | A separate check verified the first-miss rewrite and second-miss web fallback decisions. |
 
-```
-Query Classification
-├── "index" → Use retriever (indexed documents)
-├── "general" → Use general LLM (common knowledge)
-└── "search" → Use web search (real-time information)
-```
+## Current operating limits
 
----
+- **One active document.** The backend-wide FAISS index holds the latest successful upload. Upload the document again after restarting FastAPI.
+- **Session behavior.** MongoDB persists messages by session ID. Streamlit displays the transcript it holds for the current browser session, so a fresh browser session starts with a fresh transcript.
+- **Local access.** The setup is intended for loopback use. FastAPI accepts requests from clients that can reach it, and the document index is shared by local sessions in the same process.
+- **Answer checks.** The graph grades document relevance before generation. The repository also contains a `verify_answer` helper outside the compiled graph. Treat answers as model-generated and check important facts against their source.
+- **Web results.** The search node sends result text to Gemini. The response contains the assistant message, and returning source URLs would require carrying those URLs through the graph.
+- **Service availability.** Gemini and Tavily calls depend on network access and provider quota. The database-backed query endpoint also depends on the local MongoDB service.
 
-## 🧪 Testing the API
+The dependency list includes Qdrant and Groq packages from the original project. The [Qdrant setup guide](QDRANT_SETUP_GUIDE.md) and the [documentation index](DOCUMENTATION_INDEX.md) cover earlier design material. This README and the linked source files describe the running FAISS and Gemini configuration.
 
-### Using FastAPI Interactive Documentation
+## Attribution
 
-1. Navigate to http://localhost:8000/docs
-2. Expand endpoint sections
-3. Click "Try it out"
-4. Enter test data
-5. Click "Execute"
-
-### Example Test Cases
-
-**Test 1: Simple Query**
-```json
-{
-  "query": "Hello, how are you?",
-  "session_id": "test_user_1"
-}
-```
-
-**Test 2: Document-Based Query**
-```json
-{
-  "query": "What topics are covered in the uploaded document?",
-  "session_id": "test_user_1"
-}
-```
-
-**Test 3: General Knowledge Query**
-```json
-{
-  "query": "What is machine learning?",
-  "session_id": "test_user_1"
-}
-```
-
----
-
-## 🔐 Security Considerations
-
-- Store API keys in `.env` file (never commit)
-- Use environment variables for sensitive data
-- Implement rate limiting for production
-- Validate all user inputs
-- Use HTTPS in production
-- Implement authentication/authorization
-- Secure MongoDB with proper credentials
-
----
-
-## 🚀 Deployment
-
-### Local Development
-```bash
-# Run development server with auto-reload
-python -m uvicorn src.main:app --reload
-```
-
-### Production Deployment
-```bash
-# Run with production settings
-python -m uvicorn src.main:app --host 0.0.0.0 --port 8000 --workers 4
-```
-
-### Docker Support (Optional)
-Create `Dockerfile` and `docker-compose.yml` for containerized deployment.
-
----
-
-## 📊 Performance Optimization
-
-- **Document Chunking**: Configurable chunk size (1000 chars, 150 overlap)
-- **Vector Search**: Efficient similarity search with Qdrant
-- **Async Operations**: Non-blocking I/O for better throughput
-- **Caching**: Query results cached when applicable
-- **Batch Processing**: Document processing in batches
-
----
-
-## 🤝 Contributing
-
-Contributions are welcome! Please follow these steps:
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/YourFeature`)
-3. Make changes following CODE_STYLE_GUIDE.md
-4. Commit with descriptive messages (`git commit -m 'feat: Add YourFeature'`)
-5. Push to your branch (`git push origin feature/YourFeature`)
-6. Open a Pull Request
-
-### Code Quality
-- Follow PEP 8 standards
-- Add docstrings to all functions
-- Write unit tests for new features
-- Update documentation
-- Run linting: `flake8 src/`
-
----
-
-## 📚 Technology Stack
-
-| Component | Technology | Version |
-|-----------|-----------|---------|
-| **LLM Framework** | LangChain | ~0.3.27 |
-| **Workflow Orchestration** | LangGraph | ~0.5.4 |
-| **Web Framework** | FastAPI | Latest |
-| **ASGI Server** | Uvicorn | Latest |
-| **UI Framework** | Streamlit | Latest |
-| **Vector Database** | Qdrant/FAISS | Latest |
-| **Chat Database** | MongoDB/InMemory | Latest |
-| **Document Processing** | LangChain Community | ~0.3.27 |
-| **LLM Provider** | OpenAI | ~0.3.28 |
-| **Web Search** | Tavily | Latest |
-| **Async DB** | Motor | Latest |
-| **Data Validation** | Pydantic | ~2.11.7 |
-
----
-
-## 📝 Documentation References
-
-- [CODE_STYLE_GUIDE.md](CODE_STYLE_GUIDE.md) - Comprehensive coding standards
-- [QUICK_REFERENCE.md](QUICK_REFERENCE.md) - Quick patterns and templates
-- [README_FORMATTING.md](README_FORMATTING.md) - Code formatting overview
-- [VERIFICATION_CHECKLIST.md](VERIFICATION_CHECKLIST.md) - QA checklist
-- [DOCUMENTATION_INDEX.md](DOCUMENTATION_INDEX.md) - Full documentation index
-
----
-
-## ❓ FAQ
-
-**Q: How do I upload multiple documents?**  
-A: Upload one document at a time through the Streamlit interface. Each upload creates a new indexed collection.
-
-**Q: What's the maximum file size?**  
-A: Limited by system memory and Qdrant storage. Typical limit is 100MB per file.
-
-**Q: Can I use different LLM providers?**  
-A: Currently configured for OpenAI. You can modify `src/llms/openai.py` to use other providers.
-
-**Q: How is conversation history stored?**  
-A: MongoDB stores all chat messages with timestamps and session IDs for full context retention.
-
-**Q: Can I run this without web search?**  
-A: Yes, remove Tavily dependency. Queries will use index or general LLM only.
-
----
-
-## 💬 Support & Contact
-
-For issues, questions, or suggestions:
-- Open an [Issue](https://github.com/dhruvsinghal09/Adaptive-Rag/issues)
-- Check existing documentation
-- Review the code comments
-
----
-
-## 🙏 Acknowledgments
-
-- Built with LangChain and LangGraph
-- Vector search powered by Qdrant
-- LLM capabilities by OpenAI
-- Web search by Tavily
-- UI powered by Streamlit
-- Thanks to the open-source community
-
----
-
-## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
----
-
-## 👤 Author
-
-**Dhruv Singhal**
-- GitHub: [@dhruvsinghal09](https://github.com/dhruvsinghal09)
-- Project: [Adaptive RAG](https://github.com/dhruvsinghal09/Adaptive-Rag)
-
----
-
-## 📈 Project Status
-
-- ✅ Core RAG pipeline implemented
-- ✅ Document upload and indexing
-- ✅ Query routing (index/general/search)
-- ✅ MongoDB chat history
-- ✅ Streamlit web interface
-- ✅ Code formatted and documented
-- 🚀 Production ready
-
----
-
-## 🗺️ Roadmap
-
-- [ ] Enhanced context management
-- [ ] Multi-language support
-- [ ] Performance benchmarks
-- [ ] Extended LLM provider support
-- [ ] Advanced authentication
-- [ ] Real-time collaboration
-- [ ] Analytics dashboard
-- [ ] Cost optimization
-
----
-
-**Last Updated**: March 5, 2026  
-**Status**: ✅ Production Ready  
-**Documentation**: ✅ Comprehensive
+The original project was authored by **Dhruv Singhal**. This checkout adds Gemini compatibility and the changes verified for the local run. [Original project](https://github.com/dhruvsinghal09/Adaptive-Rag) · [This repository](https://github.com/Mohammad-Fahim05/Adaptive-Rag)

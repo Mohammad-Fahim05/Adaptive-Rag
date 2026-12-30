@@ -2,7 +2,7 @@
 State model for the graph-based RAG system.
 """
 
-from typing import TypedDict, Annotated, Optional
+from typing import TypedDict, Annotated, NotRequired, Optional
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph import add_messages
@@ -15,3 +15,4 @@ class State(TypedDict):
     binary_score: Optional[str]
     route: Optional[str]
     latest_query: Optional[str]
+    rewrite_attempted: NotRequired[bool]

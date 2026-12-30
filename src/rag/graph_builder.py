@@ -3,12 +3,12 @@ Graph builder module for the adaptive RAG system.
 """
 
 from langchain_community.tools import TavilySearchResults
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.prompts import PromptTemplate
 from langgraph.constants import START, END
 from langgraph.graph.state import StateGraph
 
-from src.rag.reAct_agent import agent_executor
+from src.rag.reAct_agent import get_agent_executor
 from src.rag.retriever_setup import get_retriever
 from src.config.settings import Config
 from src.llms.openai import llm
@@ -33,9 +33,7 @@ def query_classifier(state: State):
     """
     question = state["messages"][-1].content
     retriever = get_retriever()
-    context = retriever.invoke(question)
-    print("docs received from Qdrant")
-    print(context)
+    context = retriever.invoke(question) if retriever else "No document has been uploaded."
 
     llm_with_structured_output = llm.with_structured_output(RouteIdentifier)
     classify_prompt = PromptTemplate(
@@ -44,10 +42,10 @@ def query_classifier(state: State):
     )
     chain = classify_prompt | llm_with_structured_output
     result = chain.invoke({"question": question, "context": context})
-    print("result received is in query classifier")
-    print(result.route)
-
-    return {"messages": state["messages"], "route": result.route, "latest_query": question}
+    route = result.route
+    if route == "index" and retriever is None:
+        route = "general"
+    return {"route": route, "latest_query": question}
 
 
 def general_llm(state: State):
@@ -61,8 +59,6 @@ def general_llm(state: State):
         dict: Updated messages from LLM.
     """
     result = llm.invoke(state["messages"])
-    print("inside general llm")
-    print(result)
     return {"messages": result}
 
 
@@ -74,29 +70,16 @@ def retriever_node(state: State):
         state (State): The current state of the graph.
 
     Returns:
-        dict: Updated messages with tool calls.
+        dict: Retrieved text from tool calls.
     """
-    messages = state["latest_query"]
-    result = agent_executor.invoke({"input": messages})
-
-    # Extract tool calls
-    intermediate_steps = result.get("intermediate_steps", [])
-    tool_calls = []
-    if intermediate_steps:
-        for action, tool_result in intermediate_steps:
-            tool_calls.append({
-                "tool": action.tool,
-                "input": action.tool_input,
-            })
-
-    new_message = AIMessage(
-        content=result["output"],
-        additional_kwargs={"tool_calls": tool_calls},
-    )
-
-    return {
-        "messages": [new_message]
-    }
+    retriever = get_retriever()
+    result = get_agent_executor(retriever).invoke({"input": state["latest_query"]})
+    observations = [
+        str(content)
+        for action, content in result["intermediate_steps"]
+        if action.tool == retriever.name
+    ]
+    return {"messages": [AIMessage(content="\n\n".join(observations))]}
 
 
 def grade(state: State):
@@ -121,8 +104,7 @@ def grade(state: State):
     chain_graded = grading_prompt | llm_with_grade
     result = chain_graded.invoke({"question": question, "context": context})
 
-    print(result)
-    return {"messages": state["messages"], "binary_score": result.binary_score}
+    return {"binary_score": result.binary_score.strip().lower()}
 
 
 def rewrite_query(state: State):
@@ -142,10 +124,9 @@ def rewrite_query(state: State):
     )
     chain = rewrite_prompt | llm
     result = chain.invoke({"query": query})
-    print(result)
-
     return {
-        "latest_query": result.content
+        "latest_query": result.content,
+        "rewrite_attempted": True,
     }
 
 
@@ -161,13 +142,17 @@ def generate(state: State):
     """
     context = state["messages"][-1].content
 
+    question = next(
+        message.content for message in reversed(state["messages"])
+        if isinstance(message, HumanMessage)
+    )
     generate_prompt = PromptTemplate(
         template=config.prompt("generate_prompt"),
-        input_variables=["context"]
+        input_variables=["question", "context"]
     )
 
     generate_chain = generate_prompt | llm
-    result = generate_chain.invoke({"context": context})
+    result = generate_chain.invoke({"question": question, "context": context})
 
     return {"messages": [{"role": "assistant", "content": result.content}]}
 
@@ -188,8 +173,9 @@ def web_search(state: State):
     # Search a query
     result = search_tool.invoke(state["latest_query"])
 
-    contents = [item["content"] for item in result if "content" in item]
-    print(contents)
+    if not isinstance(result, list):
+        raise RuntimeError("Tavily web search failed")
+    contents = [item["content"] for item in result if item.get("content")]
 
     return {
         "messages": [{"role": "assistant", "content": "\n\n".join(contents)}]

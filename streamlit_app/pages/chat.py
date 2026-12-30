@@ -4,7 +4,7 @@ Chat page for the Streamlit application.
 
 import streamlit as st
 
-from streamlit_app.utils.api_client import query_backend, document_upload_rag
+from streamlit_app.utils.api_client import LOCAL_MODE, query_backend, document_upload_rag
 
 # Configure page settings
 st.set_page_config(
@@ -17,6 +17,10 @@ st.set_page_config(
         "About": None
     }
 )
+
+session_key = "session_id" if LOCAL_MODE else "jwt_token"
+if session_key not in st.session_state:
+    st.switch_page("home.py")
 
 # Initialize logout confirmation state
 if "show_logout_confirm" not in st.session_state:
@@ -39,7 +43,7 @@ if st.session_state.show_logout_confirm:
             for key in list(st.session_state.keys()):
                 del st.session_state[key]
             # Redirect to home page
-            st.switch_page("Home.py")
+            st.switch_page("home.py")
     with col_cancel:
         if st.button("❌ Cancel"):
             st.session_state.show_logout_confirm = False
@@ -79,11 +83,6 @@ with st.sidebar:
         else:
             st.warning("Please describe your document before uploading.")
 
-# Check authentication
-if "session_id" not in st.session_state:
-    st.warning("Please login first.")
-    st.stop()
-
 # Initialize chat history
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
@@ -94,7 +93,7 @@ user_input = st.chat_input("Ask a question...")
 # Process user input and get response
 if user_input:
     st.session_state.chat_history.append(("user", user_input))
-    response = query_backend(user_input, st.session_state["jwt_token"])
+    response = query_backend(user_input, st.session_state[session_key])
     st.session_state.chat_history.append(("assistant", response))
     st.rerun()  # Rerun script to display updated messages
 

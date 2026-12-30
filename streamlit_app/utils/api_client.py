@@ -4,10 +4,14 @@ API client for communicating with backend services.
 
 import logging
 import os
+from pathlib import Path
 
 import requests
+from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+LOCAL_MODE = os.getenv("ADAPTIVE_RAG_LOCAL_MODE") == "1"
 
 # Backend service URLs
 RUST_BASE_URL = "http://localhost:8080/api"
@@ -119,11 +123,15 @@ def query_backend(query: str, session_id: str) -> str:
     url = f"{PYTHON_BASE_URL}/rag/query"
     print(f"[query_backend] Calling: {url}")
 
-    response = requests.post(
-        url,
-        json={"query": query, "session_id": session_id},
-        allow_redirects=False
-    )
+    try:
+        response = requests.post(
+            url,
+            json={"query": query, "session_id": session_id},
+            allow_redirects=False,
+            timeout=150,
+        )
+    except requests.RequestException:
+        return "The Adaptive RAG backend did not respond. Check that FastAPI is running."
 
     if response.status_code == 200:
         return response.json()["result"]["content"]
@@ -149,10 +157,10 @@ def document_upload_rag(file, description: str) -> bool:
 
     if file:
         files = {"file": (file.name, file, file.type)}
-        response = requests.post(url, files=files, headers=headers)
-        print(response)
-
-        if response.status_code == 200:
-            return True
+        try:
+            response = requests.post(url, files=files, headers=headers, timeout=90)
+            return response.status_code == 200 and response.json().get("status") is True
+        except (requests.RequestException, ValueError):
+            return False
 
     return False
