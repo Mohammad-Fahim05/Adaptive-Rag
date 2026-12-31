@@ -185,17 +185,23 @@ mongosh "mongodb://localhost:27017" --quiet --eval "db.adminCommand({ping:1})"
 
 ### 2. Set the local configuration
 
-Place a `.env` file in the directory containing this README. The values below are placeholders. Git ignores `.env`.
+Copy [the example environment file](.env.example) to `.env` on a fresh checkout, then supply your local provider keys. Git ignores `.env`.
 
 ```dotenv
 GEMINI_API_KEY=your_gemini_api_key
 TAVILY_API_KEY=your_tavily_api_key
 ADAPTIVE_RAG_LOCAL_MODE=1
+ADAPTIVE_RAG_QUERY_RATE_LIMIT=5/minute
+ADAPTIVE_RAG_UPLOAD_RATE_LIMIT=2/minute
 ```
 
 `GEMINI_API_KEY` enables both model operations. `TAVILY_API_KEY` enables web search, including the fallback after document retrieval. Use your own provider accounts. [Google AI Studio keys](https://aistudio.google.com/api-keys) · [Tavily dashboard](https://app.tavily.com/)
 
 `ADAPTIVE_RAG_LOCAL_MODE=1` tells Streamlit to create a local session ID. The older login flow expects a separate Rust service at `localhost:8080/api`. Running that mode requires the Rust service implementation and setup from the original project.
+
+`ADAPTIVE_RAG_QUERY_RATE_LIMIT` and `ADAPTIVE_RAG_UPLOAD_RATE_LIMIT` set separate per-client limits for `POST /rag/query` and `POST /rag/documents/upload`. They default to `5/minute` and `2/minute`. The API reads them at startup and returns HTTP `429` with `Retry-After` when a client exceeds its limit.
+
+For a local rag-probe run, set `ADAPTIVE_RAG_QUERY_RATE_LIMIT=30/minute` before starting the API and keep the evaluator delay at 10 seconds or more. Gemini quotas apply separately.
 
 ### 3. Start both servers
 
