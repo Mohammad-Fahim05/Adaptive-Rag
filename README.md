@@ -262,7 +262,7 @@ Reuse `session_id` to continue the same API conversation. FastAPI returns `422` 
 - **Web results.** The search node sends result text to Gemini. The response contains the assistant message, and returning source URLs would require carrying those URLs through the graph.
 - **Service availability.** Gemini and Tavily calls depend on network access and provider quota. The database-backed query endpoint also depends on the local MongoDB service.
 
-The dependency list includes Qdrant and Groq packages from the original project. The [Qdrant setup guide](QDRANT_SETUP_GUIDE.md) and the [documentation index](DOCUMENTATION_INDEX.md) cover earlier design material. This README and the linked source files describe the running FAISS and Gemini configuration.
+The [Qdrant setup guide](QDRANT_SETUP_GUIDE.md) and the [documentation index](DOCUMENTATION_INDEX.md) cover earlier design material. This README and the linked source files describe the running FAISS and Gemini configuration.
 
 ## Attribution
 
