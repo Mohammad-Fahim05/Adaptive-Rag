@@ -12,14 +12,13 @@ from openai import APIError
 
 from src.core.service_errors import service_error
 from src.rag.retriever_setup import retriever_chain
-from src.tools.common_tools import enhance_description_with_llm
 
 
 def documents(description: str, file: UploadFile) -> bool:
     """
     Process and upload a document for RAG.
 
-    Validates file type, loads content, enhances description, chunks documents,
+    Validates inputs, loads and chunks the text,
     and stores them in the vector database.
 
     Args:
@@ -73,8 +72,7 @@ def documents(description: str, file: UploadFile) -> bool:
         raise HTTPException(status_code=400, detail="The file has no extractable text")
 
     try:
-        description_llm = enhance_description_with_llm(description)
-        retriever_chain(chunks, description_llm)
+        retriever_chain(chunks)
     except APIError as error:
         raise service_error("Gemini", error) from error
     except Exception as e:

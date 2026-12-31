@@ -7,12 +7,13 @@ from langchain_core.prompts import ChatPromptTemplate
 
 from src.config.settings import Config
 from src.llms.openai import llm
+from src.tools.common_tools import INPUT_BOUNDARY
 
 config = Config()
 
 prompt = ChatPromptTemplate.from_messages([
-    ("system", config.prompt("system_prompt")),
-    ("human", "{input}\n\n{agent_scratchpad}"),
+    ("system", config.prompt("system_prompt") + "\n\n" + INPUT_BOUNDARY),
+    ("human", "User question:\n{input}\n\nAgent scratchpad and tool observations:\n{agent_scratchpad}"),
 ])
 
 

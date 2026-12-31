@@ -20,14 +20,13 @@ if settings.GEMINI_API_KEY:
 else:
     embeddings = OpenAIEmbeddings()
 
-_indexed_document: tuple[FAISS, str] | None = None
+_indexed_document: FAISS | None = None
 
 
-def retriever_chain(chunks: list[Document], description: str) -> None:
+def retriever_chain(chunks: list[Document]) -> None:
     """Replace the current index after the latest upload is embedded."""
     global _indexed_document
-    vectorstore = FAISS.from_documents(chunks, embeddings)
-    _indexed_document = (vectorstore, description)
+    _indexed_document = FAISS.from_documents(chunks, embeddings)
 
 
 def get_retriever():
@@ -36,9 +35,8 @@ def get_retriever():
     if indexed_document is None:
         return None
 
-    vectorstore, description = indexed_document
     return create_retriever_tool(
-        vectorstore.as_retriever(),
+        indexed_document.as_retriever(),
         "retriever_customer_uploaded_documents",
-        f"Answer questions about the uploaded document: {description}",
+        "Retrieve factual passages from the uploaded document.",
     )

@@ -3,8 +3,7 @@ Graph builder module for the adaptive RAG system.
 """
 
 from langchain_community.utilities.tavily_search import TavilySearchAPIWrapper
-from langchain_core.messages import AIMessage, HumanMessage
-from langchain_core.prompts import PromptTemplate
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.constants import START, END
 from langgraph.graph.state import StateGraph
 from requests import RequestException
@@ -17,6 +16,7 @@ from src.llms.openai import llm
 from src.models.grade import Grade
 from src.models.route_identifier import RouteIdentifier
 from src.models.state import State
+from src.tools.common_tools import INPUT_BOUNDARY, evidence_messages
 from src.tools.graph_tools import routing_tool, doc_tool
 
 config = Config()
@@ -38,13 +38,10 @@ def query_classifier(state: State):
     retriever = get_retriever()
     context = retriever.invoke(question) if retriever else "No document has been uploaded."
 
-    llm_with_structured_output = llm.with_structured_output(RouteIdentifier)
-    classify_prompt = PromptTemplate(
-        template=config.prompt("classify_prompt"),
-        input_variables=["question", "context"]
+    classifier = llm.with_structured_output(RouteIdentifier)
+    result = classifier.invoke(
+        evidence_messages(config.prompt("classify_prompt"), question=question, context=context)
     )
-    chain = classify_prompt | llm_with_structured_output
-    result = chain.invoke({"question": question, "context": context})
     route = result.route
     document_question = result.document_question or result.document_only
     if document_question and (route == "general" or (route == "index" and retriever is None)):
@@ -70,7 +67,8 @@ def general_llm(state: State):
     Returns:
         dict: Updated messages from LLM.
     """
-    result = llm.invoke(state["messages"])
+    instructions = SystemMessage(content="Answer the user clearly.\n\n" + INPUT_BOUNDARY)
+    result = llm.invoke([instructions, *state["messages"]])
     return {"messages": result}
 
 
@@ -107,18 +105,12 @@ def grade(state: State):
     Returns:
         dict: Updated state with binary_score.
     """
-    grading_prompt = PromptTemplate(
-        template=config.prompt("grading_prompt"),
-        input_variables=["question", "context"]
-    )
     context = state["messages"][-1].content
     question = state["latest_query"]
-
-    llm_with_grade = llm.with_structured_output(Grade)
-
-    chain_graded = grading_prompt | llm_with_grade
-    result = chain_graded.invoke({"question": question, "context": context})
-
+    grader = llm.with_structured_output(Grade)
+    result = grader.invoke(
+        evidence_messages(config.prompt("grading_prompt"), question=question, context=context)
+    )
     return {"binary_score": result.binary_score.strip().lower()}
 
 
@@ -133,12 +125,7 @@ def rewrite_query(state: State):
         dict: Updated latest_query.
     """
     query = state["latest_query"]
-    rewrite_prompt = PromptTemplate(
-        template=config.prompt("rewrite_prompt"),
-        input_variables=["query"]
-    )
-    chain = rewrite_prompt | llm
-    result = chain.invoke({"query": query})
+    result = llm.invoke(evidence_messages(config.prompt("rewrite_prompt"), query=query))
     return {
         "latest_query": result.content,
         "rewrite_attempted": True,
@@ -156,8 +143,8 @@ def generate(state: State):
         message.content for message in reversed(state["messages"])
         if isinstance(message, HumanMessage)
     )
-    prompt = PromptTemplate.from_template(config.prompt("generate_prompt"))
-    result = (prompt | llm).invoke({"question": question, "context": context, "context_origin": origin})
+    instructions = config.prompt("generate_prompt").format(context_origin=origin)
+    result = llm.invoke(evidence_messages(instructions, question=question, context=context))
     answer = result.content
     if origin == "web":
         answer = f"From the web:\n{answer}"
