@@ -2,10 +2,15 @@
 API routes for RAG operations.
 """
 
-from fastapi import APIRouter, UploadFile, File, Header
+import os
+
+from fastapi import APIRouter, File, Header, Request, Response, UploadFile
 from langchain_core.messages import HumanMessage, AIMessage
+from limits import parse
 from openai import APIError
 from pymongo.errors import PyMongoError
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 
 from src.core.service_errors import service_error
 
@@ -14,11 +19,24 @@ from src.models.query_request import QueryRequest
 from src.rag.document_upload import documents
 from src.rag.graph_builder import builder
 
+def configured_limit(name: str, default: str) -> str:
+    value = os.getenv(name, default)
+    try:
+        parse(value)
+    except ValueError as error:
+        raise ValueError(f"{name} must be a rate such as {default}") from error
+    return value
+
+
 router = APIRouter()
+limiter = Limiter(key_func=get_remote_address, headers_enabled=True)
+QUERY_LIMIT = configured_limit("ADAPTIVE_RAG_QUERY_RATE_LIMIT", "5/minute")
+UPLOAD_LIMIT = configured_limit("ADAPTIVE_RAG_UPLOAD_RATE_LIMIT", "2/minute")
 
 
 @router.post("/rag/query")
-async def rag_query(req: QueryRequest):
+@limiter.limit(QUERY_LIMIT)
+async def rag_query(req: QueryRequest, request: Request, response: Response):
     """
     Process a RAG query and return the result.
 
@@ -56,7 +74,10 @@ async def rag_query(req: QueryRequest):
 
 
 @router.post("/rag/documents/upload")
+@limiter.limit(UPLOAD_LIMIT)
 async def upload_file(
+    request: Request,
+    response: Response,
     file: UploadFile = File(...),
     description: str = Header(..., alias="X-Description")
 ):

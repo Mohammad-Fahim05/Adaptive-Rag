@@ -22,3 +22,4 @@ requests
 langchain-qdrant
 python-multipart
 pypdf
+slowapi==0.1.9
