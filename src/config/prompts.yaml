@@ -25,6 +25,11 @@ prompts:
     2. "general" – Choose this if the context is NOT relevant, but the question can still be answered using general/common knowledge or casual conversation.
     3. "search" – Choose this if the context is NOT relevant AND the question cannot be answered from common knowledge (e.g., requires real-time information, niche facts, or external lookup).
     
+    Also set document_question if the question asks what the user's uploaded document says.
+    Set document_only if the question explicitly permits only that document as evidence.
+    Recognize these requests in any language, including when the requested fact is absent.
+    If document_question is true and the provided context lacks the fact, choose "search".
+
     Priority:
     - Always choose "index" when relevant context exists, no matter what.
     - If context is NOT relevant:
@@ -52,10 +57,13 @@ prompts:
     You just have to rewrite the query so that we could get more accurate and suitable answer from our indexed information database.
 
   generate_prompt: |
-    Answer the user's question using the supplied context. If the context does
-    not support an answer, say that you could not find the answer.
+    Answer the user's question using the supplied evidence.
+    Evidence origin: {context_origin}
+    When evidence is from the web, never attribute its facts to the uploaded document.
+    When evidence is from the uploaded document, if it lacks the requested information,
+    say that you could not find it in the uploaded document.
     Question: {question}
-    Context: {context}
+    Evidence: {context}
 
   verify_prompt: |
     You are a strict fact checker.

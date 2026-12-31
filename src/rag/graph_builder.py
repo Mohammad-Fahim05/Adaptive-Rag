@@ -20,6 +20,7 @@ from src.models.state import State
 from src.tools.graph_tools import routing_tool, doc_tool
 
 config = Config()
+DOCUMENT_ANSWER_MISSING = "I could not find the requested information in the uploaded document."
 
 
 # Node implementations
@@ -45,9 +46,18 @@ def query_classifier(state: State):
     chain = classify_prompt | llm_with_structured_output
     result = chain.invoke({"question": question, "context": context})
     route = result.route
-    if route == "index" and retriever is None:
+    document_question = result.document_question or result.document_only
+    if document_question and (route == "general" or (route == "index" and retriever is None)):
+        route = "search"
+    elif route == "index" and retriever is None:
         route = "general"
-    return {"route": route, "classifier_route": result.route, "latest_query": question}
+    return {
+        "route": route,
+        "classifier_route": result.route,
+        "latest_query": question,
+        "document_question": document_question,
+        "document_only": result.document_only,
+    }
 
 
 def general_llm(state: State):
@@ -81,7 +91,10 @@ def retriever_node(state: State):
         for action, content in result["intermediate_steps"]
         if action.tool == retriever.name
     ]
-    return {"messages": [AIMessage(content="\n\n".join(observations))]}
+    return {
+        "messages": [AIMessage(content="\n\n".join(observations))],
+        "context_origin": "document",
+    }
 
 
 def grade(state: State):
@@ -133,31 +146,25 @@ def rewrite_query(state: State):
 
 
 def generate(state: State):
-    """
-    Generate the final answer for the user.
+    """Answer using the evidence selected by the graph."""
+    origin = state["context_origin"]
+    if origin == "none":
+        return {"messages": [AIMessage(content=DOCUMENT_ANSWER_MISSING)], "contexts": []}
 
-    Args:
-        state (State): State of the question.
-
-    Returns:
-        dict: Generated response.
-    """
     context = state["messages"][-1].content
-
     question = next(
         message.content for message in reversed(state["messages"])
         if isinstance(message, HumanMessage)
     )
-    generate_prompt = PromptTemplate(
-        template=config.prompt("generate_prompt"),
-        input_variables=["question", "context"]
-    )
-
-    generate_chain = generate_prompt | llm
-    result = generate_chain.invoke({"question": question, "context": context})
-
+    prompt = PromptTemplate.from_template(config.prompt("generate_prompt"))
+    result = (prompt | llm).invoke({"question": question, "context": context, "context_origin": origin})
+    answer = result.content
+    if origin == "web":
+        answer = f"From the web:\n{answer}"
+        if state.get("document_question") or state.get("fallback"):
+            answer = f"{DOCUMENT_ANSWER_MISSING}\n\n{answer}"
     return {
-        "messages": [{"role": "assistant", "content": result.content}],
+        "messages": [AIMessage(content=answer)],
         "contexts": [context] if context else [],
     }
 
@@ -172,6 +179,9 @@ def web_search(state: State):
     Returns:
         dict: Search results as messages.
     """
+    if state.get("document_only"):
+        return {"context_origin": "none", "fallback": False}
+
     try:
         result = TavilySearchAPIWrapper().results(state["latest_query"])
     except (RequestException, ValueError, KeyError, TypeError) as error:
@@ -181,8 +191,9 @@ def web_search(state: State):
     sources = [item["url"] for item in evidence if item.get("url")]
 
     return {
-        "messages": [{"role": "assistant", "content": "\n\n".join(contents)}],
+        "messages": [AIMessage(content="\n\n".join(contents))],
         "sources": sources,
+        "context_origin": "web",
         "fallback": state["route"] == "index",
     }
 

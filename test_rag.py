@@ -1,11 +1,12 @@
 """Offline checks for the Adaptive RAG API and graph."""
 
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.runnables import RunnableLambda
 from openai import InternalServerError, RateLimitError
 from pymongo.errors import ServerSelectionTimeoutError
 from requests import HTTPError, Response, Timeout
@@ -110,3 +111,62 @@ class UploadServiceTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 429)
         self.assertEqual(response.json(), {"detail": "Gemini rate limit or quota reached."})
+
+
+class EvidenceOriginTests(unittest.TestCase):
+    def web_state(self, route, document_only=False):
+        return {
+            "route": route,
+            "messages": [HumanMessage(content="What temperature is specified in my document?")],
+            "latest_query": "Greenhouse temperature",
+            "document_question": True,
+            "document_only": document_only,
+        }
+
+    def test_direct_and_fallback_web_answers_are_labeled(self):
+        snippet = "A greenhouse can be heated to 18 degrees."
+        for route in ("search", "index"):
+            with self.subTest(route=route), patch.object(graph_builder, "TavilySearchAPIWrapper") as tavily:
+                tavily.return_value.results.return_value = [{"content": snippet, "url": "https://example.test"}]
+                state = self.web_state(route)
+                evidence = graph_builder.web_search(state)
+                self.assertEqual(evidence["fallback"], route == "index")
+                state.update(evidence | {"messages": [*state["messages"], *evidence["messages"]]})
+                model = Mock(return_value=AIMessage(content="Some greenhouses are heated to 18 degrees."))
+                with patch.object(graph_builder, "llm", RunnableLambda(lambda value: model(value))):
+                    result = graph_builder.generate(state)
+
+                answer = result["messages"][0].content
+                self.assertTrue(answer.startswith(graph_builder.DOCUMENT_ANSWER_MISSING))
+                self.assertIn("From the web:", answer)
+                self.assertIn("Evidence origin: web", model.call_args.args[0].to_string())
+                self.assertEqual(result["contexts"], [snippet])
+
+    def test_document_only_abstains_without_model_or_search_on_both_paths(self):
+        for route in ("search", "index"):
+            with self.subTest(route=route), patch.object(graph_builder, "TavilySearchAPIWrapper") as tavily, patch.object(
+                graph_builder, "llm",
+            ) as model:
+                state = self.web_state(route, document_only=True)
+                state.update(graph_builder.web_search(state))
+                result = graph_builder.generate(state)
+                self.assertEqual(result["messages"][0].content, graph_builder.DOCUMENT_ANSWER_MISSING)
+                self.assertFalse(state["fallback"])
+                self.assertEqual(result["contexts"], [])
+                tavily.assert_not_called()
+                model.invoke.assert_not_called()
+
+    def test_document_scope_is_kept_when_classifier_chooses_general(self):
+        from src.models.route_identifier import RouteIdentifier
+
+        classifier = Mock()
+        classifier.with_structured_output.return_value = RunnableLambda(
+            lambda _: RouteIdentifier(route="general", document_question=True, document_only=True)
+        )
+        with patch.object(graph_builder, "llm", classifier), patch.object(
+            graph_builder, "get_retriever", return_value=None,
+        ):
+            state = graph_builder.query_classifier(self.web_state("general"))
+        self.assertEqual(state["classifier_route"], "general")
+        self.assertEqual(state["route"], "search")
+        self.assertTrue(state["document_only"])
