@@ -8,7 +8,9 @@ import tempfile
 from fastapi import HTTPException, UploadFile
 from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from openai import APIError
 
+from src.core.service_errors import service_error
 from src.rag.retriever_setup import retriever_chain
 from src.tools.common_tools import enhance_description_with_llm
 
@@ -73,6 +75,8 @@ def documents(description: str, file: UploadFile) -> bool:
     try:
         description_llm = enhance_description_with_llm(description)
         retriever_chain(chunks, description_llm)
+    except APIError as error:
+        raise service_error("Gemini", error) from error
     except Exception as e:
         raise HTTPException(status_code=502, detail="Document indexing failed") from e
     return True

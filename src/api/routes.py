@@ -4,6 +4,10 @@ API routes for RAG operations.
 
 from fastapi import APIRouter, UploadFile, File, Header
 from langchain_core.messages import HumanMessage, AIMessage
+from openai import APIError
+from pymongo.errors import PyMongoError
+
+from src.core.service_errors import service_error
 
 from src.memory.chat_history_mongo import ChatHistory
 from src.models.query_request import QueryRequest
@@ -24,22 +28,26 @@ async def rag_query(req: QueryRequest):
     Returns:
         The generated response from the RAG pipeline.
     """
-    #chat_history=ChatInMemoryHistory.get_session_history(req.token)
-    chat_history = ChatHistory.get_session_history(req.session_id)
-    await chat_history.add_message(HumanMessage(content=req.query))
+    history = ChatHistory.get_session_history(req.session_id)
+    user_message = HumanMessage(content=req.query)
+    try:
+        messages = await history.get_messages()
+    except PyMongoError as error:
+        raise service_error("MongoDB", error) from error
 
-    # Fetch full history
-    messages = await chat_history.get_messages()
-    result = builder.invoke({
-        "messages": messages
-    })
-    output_text = result["messages"][-1].content
+    try:
+        result = builder.invoke({"messages": [*messages, user_message]})
+    except APIError as error:
+        raise service_error("Gemini", error) from error
 
-    # Save assistant message
-    await chat_history.add_message(AIMessage(content=output_text))
+    assistant_message = result["messages"][-1]
+    try:
+        await history.aadd_messages([user_message, AIMessage(content=assistant_message.content)])
+    except PyMongoError as error:
+        raise service_error("MongoDB", error) from error
 
     return {
-        "result": result["messages"][-1],
+        "result": assistant_message,
         "route": result["classifier_route"],
         "contexts": result.get("contexts", []),
         "sources": result.get("sources", []),

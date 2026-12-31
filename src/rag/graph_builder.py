@@ -2,15 +2,17 @@
 Graph builder module for the adaptive RAG system.
 """
 
-from langchain_community.tools import TavilySearchResults
+from langchain_community.utilities.tavily_search import TavilySearchAPIWrapper
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.prompts import PromptTemplate
 from langgraph.constants import START, END
 from langgraph.graph.state import StateGraph
+from requests import RequestException
 
 from src.rag.reAct_agent import get_agent_executor
 from src.rag.retriever_setup import get_retriever
 from src.config.settings import Config
+from src.core.service_errors import service_error
 from src.llms.openai import llm
 from src.models.grade import Grade
 from src.models.route_identifier import RouteIdentifier
@@ -170,14 +172,10 @@ def web_search(state: State):
     Returns:
         dict: Search results as messages.
     """
-    # Initialize the Tavily tool
-    search_tool = TavilySearchResults()
-
-    # Search a query
-    result = search_tool.invoke(state["latest_query"])
-
-    if not isinstance(result, list):
-        raise RuntimeError("Tavily web search failed")
+    try:
+        result = TavilySearchAPIWrapper().results(state["latest_query"])
+    except (RequestException, ValueError, KeyError, TypeError) as error:
+        raise service_error("Tavily", error) from error
     evidence = [item for item in result if item.get("content")]
     contents = [item["content"] for item in evidence]
     sources = [item["url"] for item in evidence if item.get("url")]

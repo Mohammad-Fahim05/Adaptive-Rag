@@ -2,6 +2,7 @@
 Chat history storage using MongoDB backend.
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import List
 
@@ -32,13 +33,21 @@ class MongoDBChatMessageHistory(BaseChatMessageHistory):
         Args:
             message: The message to save.
         """
-        await collection.insert_one({
-            "session_id": self.session_id,
-            "type": message.type,
-            "content": message.content,
-            "additional_kwargs": message.additional_kwargs,
-            "timestamp": datetime.utcnow(),
-        })
+        await self.aadd_messages([message])
+
+    async def aadd_messages(self, messages: Sequence[BaseMessage]) -> None:
+        if not messages:
+            return
+        await collection.insert_many([
+            {
+                "session_id": self.session_id,
+                "type": message.type,
+                "content": message.content,
+                "additional_kwargs": message.additional_kwargs,
+                "timestamp": datetime.utcnow(),
+            }
+            for message in messages
+        ])
 
     async def get_messages(self) -> List[BaseMessage]:
         """
@@ -49,7 +58,7 @@ class MongoDBChatMessageHistory(BaseChatMessageHistory):
         """
         from langchain_core.messages import messages_from_dict
 
-        cursor = collection.find({"session_id": self.session_id}).sort("timestamp", 1)
+        cursor = collection.find({"session_id": self.session_id}).sort([("timestamp", 1), ("_id", 1)])
         docs = await cursor.to_list(length=1000)
 
         # Convert to BaseMessage objects
