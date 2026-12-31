@@ -16,3 +16,7 @@ class State(TypedDict):
     route: Optional[str]
     latest_query: Optional[str]
     rewrite_attempted: NotRequired[bool]
+    classifier_route: NotRequired[str]
+    contexts: NotRequired[list[str]]
+    sources: NotRequired[list[str]]
+    fallback: NotRequired[bool]

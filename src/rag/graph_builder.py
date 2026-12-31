@@ -45,7 +45,7 @@ def query_classifier(state: State):
     route = result.route
     if route == "index" and retriever is None:
         route = "general"
-    return {"route": route, "latest_query": question}
+    return {"route": route, "classifier_route": result.route, "latest_query": question}
 
 
 def general_llm(state: State):
@@ -154,7 +154,10 @@ def generate(state: State):
     generate_chain = generate_prompt | llm
     result = generate_chain.invoke({"question": question, "context": context})
 
-    return {"messages": [{"role": "assistant", "content": result.content}]}
+    return {
+        "messages": [{"role": "assistant", "content": result.content}],
+        "contexts": [context] if context else [],
+    }
 
 
 def web_search(state: State):
@@ -175,10 +178,14 @@ def web_search(state: State):
 
     if not isinstance(result, list):
         raise RuntimeError("Tavily web search failed")
-    contents = [item["content"] for item in result if item.get("content")]
+    evidence = [item for item in result if item.get("content")]
+    contents = [item["content"] for item in evidence]
+    sources = [item["url"] for item in evidence if item.get("url")]
 
     return {
-        "messages": [{"role": "assistant", "content": "\n\n".join(contents)}]
+        "messages": [{"role": "assistant", "content": "\n\n".join(contents)}],
+        "sources": sources,
+        "fallback": state["route"] == "index",
     }
 
 

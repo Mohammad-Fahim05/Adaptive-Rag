@@ -38,7 +38,13 @@ async def rag_query(req: QueryRequest):
     # Save assistant message
     await chat_history.add_message(AIMessage(content=output_text))
 
-    return {"result": result["messages"][-1]}
+    return {
+        "result": result["messages"][-1],
+        "route": result["classifier_route"],
+        "contexts": result.get("contexts", []),
+        "sources": result.get("sources", []),
+        "fallback": result.get("fallback", False),
+    }
 
 
 @router.post("/rag/documents/upload")
