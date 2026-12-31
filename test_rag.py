@@ -99,6 +99,31 @@ class UploadServiceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         embed.assert_not_called()
 
+    def test_upload_size_boundary(self):
+        self.assertEqual(document_upload.MAX_UPLOAD_BYTES, 10_000_000)
+        client = TestClient(app)
+        with patch.object(document_upload, "MAX_UPLOAD_BYTES", 16), patch.object(
+            document_upload, "retriever_chain",
+        ) as embed:
+            allowed = client.post(
+                "/rag/documents/upload",
+                files={"file": ("policy.txt", b"x" * 16, "text/plain")},
+                headers={"X-Description": "Test policy"},
+            )
+            self.assertEqual(allowed.status_code, 200)
+            embed.assert_called_once()
+
+            with patch.object(document_upload, "TextLoader") as loader:
+                oversized = client.post(
+                    "/rag/documents/upload",
+                    files={"file": ("policy.txt", b"x" * 17, "text/plain")},
+                    headers={"X-Description": "Test policy"},
+                )
+            self.assertEqual(oversized.status_code, 413)
+            self.assertIn("10 MB", oversized.json()["detail"])
+            loader.assert_not_called()
+            embed.assert_called_once()
+
     def test_embedding_quota_returns_429(self):
         with patch.object(document_upload, "retriever_chain", side_effect=gemini_error(RateLimitError, 429)):
             response = TestClient(app).post(

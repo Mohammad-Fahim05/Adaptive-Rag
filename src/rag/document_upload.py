@@ -13,6 +13,8 @@ from openai import APIError
 from src.core.service_errors import service_error
 from src.rag.retriever_setup import retriever_chain
 
+MAX_UPLOAD_BYTES = 10_000_000
+
 
 def documents(description: str, file: UploadFile) -> bool:
     """
@@ -40,7 +42,9 @@ def documents(description: str, file: UploadFile) -> bool:
     if not description.strip():
         raise HTTPException(status_code=400, detail="A description is required")
 
-    file_bytes = file.file.read()
+    file_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(file_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds the 10 MB limit.")
 
     with tempfile.NamedTemporaryFile(
         delete=False,
