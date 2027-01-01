@@ -4,12 +4,11 @@ Tools for graph routing and document grading.
 
 from typing import Literal
 
-from langchain_core.prompts import PromptTemplate
-
 from src.config.settings import Config
 from src.llms.openai import llm
 from src.models.state import State
 from src.models.verification_result import VerificationResult
+from src.tools.common_tools import evidence_messages
 
 config = Config()
 
@@ -50,39 +49,10 @@ def doc_tool(state: State) -> Literal["rewrite", "generate", "web_search"]:
     return "rewrite"
 
 
-def verify_answer(state: State) -> Literal["__end__", "generate"]:
-    """
-    Verify whether the final answer is faithful to the retrieved context.
-
-    Args:
-        state (State): The current state of the graph.
-
-    Returns:
-        "__end__" if answer is faithful, otherwise "generate" to retry.
-    """
-    if state["route"] == "general":
-        return "__end__"
-
-    question = state["latest_query"]
-    context = state["messages"][-1].content
-    final_answer = state["messages"][-1].content
-
-    verify_prompt = PromptTemplate(
-        template=config.prompt("verify_prompt"),
-        input_variables=["question", "context", "final_answer"]
-    )
-    llm_with_verification = llm.with_structured_output(VerificationResult)
-
-    verify_chain = verify_prompt | llm_with_verification
-
-    result = verify_chain.invoke({
-        "question": question,
-        "context": context,
-        "final_answer": final_answer
-    })
-
-    if result.faithful:
-        return "__end__"
-    else:
-        print("Generating again as answer is not faithful.")
-        return "generate"
+def verify_answer(context: str, answer: str) -> bool:
+    """Check a candidate against retrieved text without seeing the user request."""
+    if not context.strip() or not answer:
+        return False
+    verifier = llm.with_structured_output(VerificationResult)
+    result = verifier.invoke(evidence_messages(config.prompt("verify_prompt"), context=context, answer=answer))
+    return result is not None and result.faithful

@@ -17,7 +17,7 @@ from src.models.grade import Grade
 from src.models.route_identifier import RouteIdentifier
 from src.models.state import State
 from src.tools.common_tools import INPUT_BOUNDARY, evidence_messages
-from src.tools.graph_tools import routing_tool, doc_tool
+from src.tools.graph_tools import routing_tool, doc_tool, verify_answer
 
 config = Config()
 DOCUMENT_ANSWER_MISSING = "I could not find the requested information in the uploaded document."
@@ -146,6 +146,8 @@ def generate(state: State):
     instructions = config.prompt("generate_prompt").format(context_origin=origin)
     result = llm.invoke(evidence_messages(instructions, question=question, context=context))
     answer = result.content
+    if origin == "document" and not verify_answer(context, answer):
+        answer = DOCUMENT_ANSWER_MISSING
     if origin == "web":
         answer = f"From the web:\n{answer}"
         if state.get("document_question") or state.get("fallback"):
