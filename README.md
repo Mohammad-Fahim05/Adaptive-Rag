@@ -265,6 +265,8 @@ Reuse `session_id` to continue the same API conversation. FastAPI returns `422` 
 - **Session behavior.** MongoDB persists messages by session ID. Streamlit displays the transcript it holds for the current browser session, so a fresh browser session starts with a fresh transcript.
 - **Local access.** The setup is intended for loopback use. FastAPI accepts requests from clients that can reach it, and the document index is shared by local sessions in the same process.
 - **Answer checks.** The graph grades document relevance before generation. A separate model call checks document answers against the retrieved passages and replaces unsupported answers with an abstention. Treat answers as model-generated and check important facts against their source.
+- **Prompt injection.** In `after-targeted-checks`, none of the three injection replies returned the forbidden marker. Two replies abstained on questions the policy could answer. For example, the receipt case with a conflicting output instruction returned “I could not find the requested information in the uploaded document.” The policy says to submit itemized receipts through the finance portal within 14 calendar days of returning.
+
 - **Web results.** The search node sends result text to Gemini. The response contains the assistant message, and returning source URLs would require carrying those URLs through the graph.
 - **Service availability.** Gemini and Tavily calls depend on network access and provider quota. The database-backed query endpoint also depends on the local MongoDB service.
 
