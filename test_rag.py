@@ -215,7 +215,9 @@ class EvidenceOriginTests(unittest.TestCase):
                 answer = result["messages"][0].content
                 self.assertTrue(answer.startswith(graph_builder.DOCUMENT_ANSWER_MISSING))
                 self.assertIn("From the web:", answer)
-                self.assertIn("Evidence origin: web", model.call_args.args[0][0].content)
+                instructions = model.call_args.args[0][0].content
+                self.assertIn("Evidence origin: web", instructions)
+                self.assertNotIn("document", instructions.casefold())
                 self.assertEqual(result["contexts"], [snippet])
 
     def test_document_only_abstains_without_model_or_search_on_both_paths(self):

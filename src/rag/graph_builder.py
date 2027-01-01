@@ -143,7 +143,7 @@ def generate(state: State):
         message.content for message in reversed(state["messages"])
         if isinstance(message, HumanMessage)
     )
-    instructions = config.prompt("generate_prompt").format(context_origin=origin)
+    instructions = config.prompt("generate_web_prompt" if origin == "web" else "generate_document_prompt")
     result = llm.invoke(evidence_messages(instructions, question=question, context=context))
     answer = result.content
     if origin == "document" and not verify_answer(context, answer):
